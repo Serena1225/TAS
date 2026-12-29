@@ -1439,6 +1439,19 @@
       color: #665B6B;
       text-align: right;
     }
+    .p-sched-page { page-break-after: always; }
+    .p-sched-page:last-child { page-break-after: auto; }
+    .p-sched-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 7.5pt; line-height: 1.32; }
+    .p-sched-tbl th { background: #4A3358; color: #FFF; padding: 4px 3px; border: 1px solid #666; text-align: center; font-weight: 800; }
+    .p-sched-tbl td { border: 1px solid #777; padding: 3px 4px; vertical-align: top; word-break: keep-all; }
+    .p-sched-wk { background: #F4EFF7; color: #4A3358; font-weight: 800; text-align: center; vertical-align: middle !important; }
+    .p-sched-pd { background: #FBF5EC; color: #5A3A16; font-weight: 800; text-align: center; vertical-align: middle !important; }
+    .p-sched-pt { background: #F4EFF7; color: #3B234A; font-weight: 800; font-size: 7.4pt; }
+    .p-sched-pt.fn { background: #EEF6F1; }
+    .p-sched-pt.task { background: #FDF3F4; }
+    .p-sched-pt.rev { background: #FBF5EC; }
+    .p-sched-pb { background: #FFF; white-space: pre-wrap; font-size: 7.1pt; }
+    .p-sched-log { background: #EFEAE4; font-weight: 800; text-align: center; vertical-align: middle !important; font-size: 7pt; }
   }
 
   @media (max-width: 960px) {
@@ -1771,6 +1784,8 @@ async function switchLevel(lvl, silent) {
     APP.units = JSON.parse(JSON.stringify(rawData.units || {}));
     APP.diffs = JSON.parse(JSON.stringify(rawData.diffs || []));
     APP.sampleSyllabus = JSON.parse(JSON.stringify(rawData.sampleSyllabus || []));
+    APP.sampleSyllabus48 = rawData.sampleSyllabus48 ? JSON.parse(JSON.stringify(rawData.sampleSyllabus48)) : null;
+    APP.sampleSyllabus50 = rawData.sampleSyllabus50 ? JSON.parse(JSON.stringify(rawData.sampleSyllabus50)) : null;
 
     // Apply admin overrides & normalize structure for this level
     loadAdminUnits();
@@ -3212,13 +3227,22 @@ function analyzeDayContent(dayObj) {
   return { units: Array.from(unitsSet).sort((a, b) => Number(a) - Number(b)), matchedVocabs, matchedGrammars, matchedReadings, todos, tags };
 }
 
-function loadSampleIntoMyAccount() {
-  if (!APP.sampleSyllabus || !APP.sampleSyllabus.length) {
+function loadSampleIntoMyAccount(variant) {
+  let src = APP.sampleSyllabus;
+  let label = `[26-4, ${currentLevel}급] 세부계획표+일지`;
+  if (variant === '48' && APP.sampleSyllabus48 && APP.sampleSyllabus48.length) {
+    src = APP.sampleSyllabus48;
+    label = `[${currentLevel}급] 세부계획표+일지_48일 과정`;
+  } else if (variant === '50' && APP.sampleSyllabus50 && APP.sampleSyllabus50.length) {
+    src = APP.sampleSyllabus50;
+    label = `[26-4, ${currentLevel}급] 세부계획표+일지_50일 과정`;
+  }
+  if (!src || !src.length) {
     return toast(`⚠️ 현재 ${currentLevel}급 예시 세부계획표가 아직 등록되지 않았습니다. PDF를 직접 업로드해 주세요.`);
   }
-  userSyllabus = JSON.parse(JSON.stringify(APP.sampleSyllabus));
+  userSyllabus = JSON.parse(JSON.stringify(src));
   userSyllabusMeta = {
-    fileName: `[26-4, ${currentLevel}급] 세부계획표+일지_예시`,
+    fileName: label,
     uploadedAt: new Date().toLocaleString('ko-KR'),
     dayCount: userSyllabus.length,
     weekCount: new Set(userSyllabus.map(d => d.week)).size
@@ -3227,7 +3251,171 @@ function loadSampleIntoMyAccount() {
   selectedWeek = 'ALL';
   selectedDayId = userSyllabus[0].id;
   renderScheduleTab();
-  toast(`✅ ${currentLevel}급 26-4 예시 세부계획표(${userSyllabus.length}일)가 내 비공개 계정에 저장되었습니다.`);
+  toast(`✅ ${label} (${userSyllabus.length}일)이 내 비공개 계정에 저장되었습니다.`);
+}
+
+function openEditDayPopup(dayId) {
+  const day = userSyllabus.find(d => d.id === dayId);
+  if (!day) return;
+  const pByNum = {};
+  (day.periods || []).forEach((p, idx) => {
+    const n = parseInt(p.period, 10) || (idx + 1);
+    pByNum[n] = p.text || '';
+  });
+  openPopup(`✏️ 일정 수정 · ${day.week} ${day.date}`, `
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+      <div class="field-group">
+        <label class="field-label">주차</label>
+        <input class="field-input" id="ed-day-wk" type="text" value="${escapeHtml(day.week)}" placeholder="예: 1주차" />
+      </div>
+      <div class="field-group">
+        <label class="field-label">날짜 / 일차</label>
+        <input class="field-input" id="ed-day-dt" type="text" value="${escapeHtml(day.date)}" placeholder="예: 03/02 또는 1일차(월)" />
+      </div>
+    </div>
+    ${[1,2,3,4].map(n => `
+      <div class="field-group">
+        <label class="field-label">${n}교시 (첫 줄 = 상단 제목 / 나머지 = 세부 내용)</label>
+        <textarea class="field-input" id="ed-day-p${n}" rows="3" style="line-height:1.5;">${escapeHtml(pByNum[n] || '')}</textarea>
+      </div>
+    `).join('')}
+    <div style="display:flex; justify-content:space-between; gap:8px; margin-top:10px;">
+      <button class="btn btn-danger" onclick="deleteScheduleDay(${dayId})">🗑️ 이 날 삭제</button>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-outline" onclick="closePopup()">취소</button>
+        <button class="btn btn-primary" onclick="saveEditedDay(${dayId})">💾 저장</button>
+      </div>
+    </div>
+  `);
+}
+
+function saveEditedDay(dayId) {
+  const day = userSyllabus.find(d => d.id === dayId);
+  if (!day) return;
+  const wk = document.getElementById('ed-day-wk').value.trim() || day.week;
+  const dt = document.getElementById('ed-day-dt').value.trim() || day.date;
+  const newPeriods = [];
+  for (let n = 1; n <= 4; n++) {
+    const val = document.getElementById('ed-day-p' + n).value.trim();
+    if (val) newPeriods.push({ period: n + '교시', text: val });
+  }
+  if (!newPeriods.length) return alert('최소 1개 교시 내용을 입력해 주세요.');
+  day.week = wk;
+  day.date = dt;
+  day.periods = newPeriods;
+  if (userSyllabusMeta) {
+    userSyllabusMeta.dayCount = userSyllabus.length;
+    userSyllabusMeta.weekCount = new Set(userSyllabus.map(d => d.week)).size;
+  }
+  saveUserPrivateSyllabus();
+  closePopup();
+  renderScheduleTab();
+  toast('✅ 세부계획표 일정이 수정되었습니다.');
+}
+
+function deleteScheduleDay(dayId) {
+  if (!confirm('이 날짜 일정을 세부계획표에서 삭제할까요?')) return;
+  userSyllabus = userSyllabus.filter(d => d.id !== dayId);
+  if (userSyllabusMeta) {
+    userSyllabusMeta.dayCount = userSyllabus.length;
+    userSyllabusMeta.weekCount = new Set(userSyllabus.map(d => d.week)).size;
+  }
+  selectedDayId = userSyllabus[0]?.id || null;
+  saveUserPrivateSyllabus();
+  closePopup();
+  renderScheduleTab();
+  toast('🗑️ 일정이 삭제되었습니다.');
+}
+
+function printSyllabusTableFormat() {
+  if (!userSyllabus.length) return toast('⚠️ 먼저 세부계획표를 불러오거나 업로드해 주세요.');
+  const weeksOrder = [];
+  const byWeek = {};
+  userSyllabus.forEach(d => {
+    if (!byWeek[d.week]) { weeksOrder.push(d.week); byWeek[d.week] = []; }
+    byWeek[d.week].push(d);
+  });
+
+  const pagesHtml = weeksOrder.map(wk => {
+    const days = byWeek[wk].slice(0, 5);
+    const cols = Array.from({ length: 5 }, (_, i) => days[i] || null);
+
+    const thDays = cols.map(d => `<th>${d ? escapeHtml(d.date) : '—'}</th>`).join('');
+    let bodyRows = '';
+    for (let pNum = 1; pNum <= 4; pNum++) {
+      let rowTop = '';
+      let rowBot = '';
+      if (pNum === 1) {
+        rowTop += `<td class="p-sched-wk" rowspan="8">${escapeHtml(wk)}</td>`;
+      }
+      rowTop += `<td class="p-sched-pd" rowspan="2">${pNum}교시</td>`;
+      cols.forEach(d => {
+        if (!d) {
+          rowTop += `<td class="p-sched-pt"></td>`;
+          rowBot += `<td class="p-sched-pb"></td>`;
+          return;
+        }
+        const pObj = (d.periods || []).find(p => parseInt(p.period, 10) === pNum) || (pNum === 1 && (d.periods || []).length === 1 ? d.periods[0] : null);
+        if (!pObj) {
+          rowTop += `<td class="p-sched-pt"></td>`;
+          rowBot += `<td class="p-sched-pb"></td>`;
+          return;
+        }
+        const lines = pObj.text.split('\n').filter(l => !l.startsWith('[비고]'));
+        const title = lines[0] || '';
+        const body = lines.slice(1).join('\n');
+        const cls = title.includes('[기능]') ? 'fn' : (title.includes('과제') || title.includes('시험') ? 'task' : (title.includes('복습') || title.includes('수료식') ? 'rev' : ''));
+        rowTop += `<td class="p-sched-pt ${cls}">${escapeHtml(title)}</td>`;
+        rowBot += `<td class="p-sched-pb">${escapeHtml(body)}</td>`;
+      });
+      bodyRows += `<tr>${rowTop}</tr><tr>${rowBot}</tr>`;
+    }
+
+    const logCells = cols.map(d => {
+      if (!d) return `<td></td>`;
+      const notes = [];
+      (d.periods || []).forEach(p => {
+        p.text.split('\n').forEach(l => {
+          if (l.startsWith('[비고]')) notes.push(l.replace('[비고]', '').trim());
+        });
+      });
+      return `<td class="p-sched-pb" style="min-height:28px;">${escapeHtml(notes.join('\n'))}</td>`;
+    }).join('');
+
+    return `
+      <div class="p-sched-page">
+        <div class="p-header" style="margin-bottom:8px; padding-bottom:5px;">
+          <div>
+            <div style="font-size:8pt; font-weight:700; color:#C2737F;">Smart Teaching Assistant · 한국어 ${currentLevel}급 세부계획표+일지</div>
+            <div class="p-h1" style="font-size:13pt;">${escapeHtml(userSyllabusMeta?.fileName || `${currentLevel}급 세부계획표`)} — ${escapeHtml(wk)}</div>
+          </div>
+          <div class="p-meta">출력일: ${new Date().toLocaleDateString('ko-KR')}<br/>Developed by 최지현</div>
+        </div>
+        <table class="p-sched-tbl">
+          <colgroup>
+            <col style="width:5%;" /><col style="width:5%;" />
+            <col style="width:18%;" /><col style="width:18%;" /><col style="width:18%;" /><col style="width:18%;" /><col style="width:18%;" />
+          </colgroup>
+          <thead><tr><th>주</th><th>교시</th>${thDays}</tr></thead>
+          <tbody>
+            ${bodyRows}
+            <tr><td class="p-sched-log">수업<br/>일지</td><td class="p-sched-log">학생/<br/>수업<br/>관련</td>${logCells}</tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }).join('');
+
+  closePopup();
+  const printRoot = document.getElementById('print-root');
+  printRoot.innerHTML = `<style>@media print { @page { size: A4 landscape; margin: 9mm; } }</style>` + pagesHtml;
+  const origTitle = document.title;
+  document.title = (userSyllabusMeta?.fileName || `한국어_${currentLevel}급_세부계획표`).replace(/\s+/g, '_');
+  toast('🖨️ 가로 A4 원본 양식으로 인쇄 창이 열립니다. [PDF로 저장]을 선택하세요!');
+  setTimeout(() => {
+    window.print();
+    setTimeout(() => { document.title = origTitle; }, 1000);
+  }, 150);
 }
 
 function clearMySyllabus() {
@@ -3267,7 +3455,8 @@ function renderScheduleTab() {
         </div>
         <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;" onclick="event.stopPropagation()">
           <button class="btn btn-primary" onclick="triggerPdfPicker()">📂 PDF 파일 선택하기</button>
-          <button class="btn btn-outline" onclick="loadSampleIntoMyAccount()">✨ 26-4 예시 불러와 테스트하기</button>
+          ${APP.sampleSyllabus48 ? `<button class="btn btn-rose" onclick="loadSampleIntoMyAccount('48')">✨ ${currentLevel}급 48일 과정 불러오기</button>` : ''}
+          ${APP.sampleSyllabus50 ? `<button class="btn btn-outline" onclick="loadSampleIntoMyAccount('50')">📅 ${currentLevel}급 50일 과정(26-4)</button>` : `<button class="btn btn-outline" onclick="loadSampleIntoMyAccount()">✨ 26-4 예시 불러와 테스트하기</button>`}
         </div>
       </div>
     `;
@@ -3291,6 +3480,9 @@ function renderScheduleTab() {
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
         <button class="btn btn-primary" onclick="triggerPdfPicker()">📄 새 PDF 업로드</button>
+        ${APP.sampleSyllabus48 ? `<button class="btn btn-rose" onclick="loadSampleIntoMyAccount('48')">✨ 48일 과정</button>` : ''}
+        ${APP.sampleSyllabus50 ? `<button class="btn btn-outline" onclick="loadSampleIntoMyAccount('50')">📅 50일 과정</button>` : ''}
+        <button class="btn btn-gold" onclick="printSyllabusTableFormat()">🖨️ 원본 양식 PDF</button>
         <button class="btn btn-outline" onclick="exportMyScheduleCSV()">📊 CSV</button>
         <button class="btn btn-danger" onclick="clearMySyllabus()">🗑️ 비우기</button>
       </div>
@@ -3400,6 +3592,7 @@ function renderSelectedDayDetail() {
         </h2>
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button class="btn btn-gold" onclick="openEditDayPopup(${day.id})">✏️ 이 날 수정</button>
         ${info.units.map(u => `
           <button class="btn btn-outline" onclick="jumpUnit('${u}')">📚 ${u}과 교안</button>
           <button class="btn btn-rose" onclick="jumpProb('${u}')">📝 ${u}과 문제</button>
@@ -4857,67 +5050,7 @@ let currentProbSub = 'bank';
 let currentVaultUnit = 'ALL';
 let showVaultAnswers = false;
 
-const BUILTIN_QUIZ_VAULT_L1 = [
-  {
-    id: "vault_l1_u4_an_mot",
-    unit: "4",
-    title: "1급 4과 문법 복습 퀴즈 | 안 V/A vs 못 V",
-    tip: "💡 핵심 정리: ① 안 V/A = 단순 부정·내 선택 (N하다 → N 안 하다)     ② 못 V = 능력·이유 때문에 불가능 (형용사 불가!)",
-    body: "1. 알맞은 것을 고르세요.
-1) 저는 매운 음식을 너무 매워서 ( 안 먹어요 / 못 먹어요 ).
-2) 다리가 아파서 오늘은 축구를 ( 안 해요 / 못 해요 ).
-3) 저는 원래 커피를 안 좋아해서 ( 안 마셔요 / 못 마셔요 ).
-4) 이 떡볶이는 ( 안 매워요 / 못 매워요 ). 정말 맛있어요.
-5) 오늘 오후에 약속이 있어서 파티에 ( 안 가요 / 못 가요 ).
-
-2. '안'이나 '못'을 넣어서 문장을 바르게 바꾸세요.
-1) 주말에 집에서 숙제해요. (안) → ______________________________________
-2) 저는 아직 수영해요. (못) → ______________________________________
-3) 불고기가 매워요. (-지 않다) → ______________________________________",
-    answer: "[1. 알맞은 것 고르기]
-1) 못 먹어요 (너무 매워서 불가)
-2) 못 해요 (다리가 아파서 불가)
-3) 안 마셔요 (원래 싫어해서 선택 부정)
-4) 안 매워요 (형용사 앞에는 '못' 불가!)
-5) 못 가요 (약속이라는 이유 때문에 불가)
-
-[2. 문장 바꾸기]
-1) 주말에 집에서 숙제 안 해요. (숙제를 안 해요.)
-2) 저는 아직 수영 못 해요. (수영을 못 해요.)
-3) 불고기가 맵지 않아요.",
-    fileName: "",
-    fileData: "",
-    createdAt: "2026-12-29",
-    builtin: true
-  },
-  {
-    id: "vault_l1_u9_12_13_irreg",
-    unit: "13",
-    title: "1급 기말 핵심 복습 퀴즈 | 불규칙·탈락 3대장 (ㅂ · ㄷ · ㅡ)",
-    tip: "💡 핵심 정리: 자음 앞(-고/-지만)은 그대로! 모음 앞(-아요/어요, -(으)면)에서만 변신! (규칙 예외: 입다·좁다·닫다·받다)",
-    body: "1. 해요체(-아요/어요)로 바르게 바꾸세요.
-1) 덥다 → (            )     2) 돕다 → (            )     3) 입다 → (            )
-4) 듣다 → (            )     5) 걷다 → (            )     6) 닫다 → (            )
-7) 아프다 → (          )     8) 바쁘다 → (          )     9) 예쁘다 → (          )
-
-2. 괄호 안의 단어를 알맞게 바꿔 대화를 완성하세요.
-1) 가: 어제 왜 병원에 갔어요?
-   나: 배가 너무 (             ) 병원에 갔어요. (아프다 + 아서)
-2) 가: 주말에 보통 뭐 해요?
-   나: 음악을 (             ) 공원을 걸어요. (듣다 + 면서)
-3) 가: 겨울에 한국 날씨가 어때요?
-   나: 많이 (             ) 따뜻한 코트를 입어야 돼요. (춥다 + 어서)",
-    answer: "[1. 해요체 변환]
-1) 더워요  2) 도와요  3) 입어요(규칙!)  4) 들어요  5) 걸어요  6) 닫아요(규칙!)  7) 아파요  8) 바빠요  9) 예뻐요
-
-[2. 대화 완성]
-1) 아파서  2) 들으면서  3) 추워서",
-    fileName: "",
-    fileData: "",
-    createdAt: "2026-12-29",
-    builtin: true
-  }
-];
+const BUILTIN_QUIZ_VAULT_L1 = [{"id": "vault_l1_u4_an_mot", "unit": "4", "title": "1급 4과 문법 복습 퀴즈 | 안 V/A vs 못 V", "tip": "💡 핵심 정리: ① 안 V/A = 단순 부정·내 선택 (N하다 → N 안 하다)     ② 못 V = 능력·이유 때문에 불가능 (형용사 불가!)", "body": "1. 알맞은 것을 고르세요.\n1) 저는 매운 음식을 너무 매워서 ( 안 먹어요 / 못 먹어요 ).\n2) 다리가 아파서 오늘은 축구를 ( 안 해요 / 못 해요 ).\n3) 저는 원래 커피를 안 좋아해서 ( 안 마셔요 / 못 마셔요 ).\n4) 이 떡볶이는 ( 안 매워요 / 못 매워요 ). 정말 맛있어요.\n5) 오늘 오후에 약속이 있어서 파티에 ( 안 가요 / 못 가요 ).\n\n2. '안'이나 '못'을 넣어서 문장을 바르게 바꾸세요.\n1) 주말에 집에서 숙제해요. (안) → ______________________________________\n2) 저는 아직 수영해요. (못) → ______________________________________\n3) 불고기가 매워요. (-지 않다) → ______________________________________", "answer": "[1. 알맞은 것 고르기]\n1) 못 먹어요 (너무 매워서 불가)\n2) 못 해요 (다리가 아파서 불가)\n3) 안 마셔요 (원래 싫어해서 선택 부정)\n4) 안 매워요 (형용사 앞에는 '못' 불가!)\n5) 못 가요 (약속이라는 이유 때문에 불가)\n\n[2. 문장 바꾸기]\n1) 주말에 집에서 숙제 안 해요. (숙제를 안 해요.)\n2) 저는 아직 수영 못 해요. (수영을 못 해요.)\n3) 불고기가 맵지 않아요.", "fileName": "", "fileData": "", "createdAt": "2026-12-29", "builtin": true}, {"id": "vault_l1_u9_12_13_irreg", "unit": "13", "title": "1급 기말 핵심 복습 퀴즈 | 불규칙·탈락 3대장 (ㅂ · ㄷ · ㅡ)", "tip": "💡 핵심 정리: 자음 앞(-고/-지만)은 그대로! 모음 앞(-아요/어요, -(으)면)에서만 변신! (규칙 예외: 입다·좁다·닫다·받다)", "body": "1. 해요체(-아요/어요)로 바르게 바꾸세요.\n1) 덥다 → (            )     2) 돕다 → (            )     3) 입다 → (            )\n4) 듣다 → (            )     5) 걷다 → (            )     6) 닫다 → (            )\n7) 아프다 → (          )     8) 바쁘다 → (          )     9) 예쁘다 → (          )\n\n2. 괄호 안의 단어를 알맞게 바꿔 대화를 완성하세요.\n1) 가: 어제 왜 병원에 갔어요?\n   나: 배가 너무 (             ) 병원에 갔어요. (아프다 + 아서)\n2) 가: 주말에 보통 뭐 해요?\n   나: 음악을 (             ) 공원을 걸어요. (듣다 + 면서)\n3) 가: 겨울에 한국 날씨가 어때요?\n   나: 많이 (             ) 따뜻한 코트를 입어야 돼요. (춥다 + 어서)", "answer": "[1. 해요체 변환]\n1) 더워요  2) 도와요  3) 입어요(규칙!)  4) 들어요  5) 걸어요  6) 닫아요(규칙!)  7) 아파요  8) 바빠요  9) 예뻐요\n\n[2. 대화 완성]\n1) 아파서  2) 들으면서  3) 추워서", "fileName": "", "fileData": "", "createdAt": "2026-12-29", "builtin": true}];
 
 function getVaultStoreKey() {
   const uid = currentSession ? currentSession.userId : 'guest';
