@@ -1737,6 +1737,16 @@ function getLevelStorageSuffix() {
   return currentLevel === '3' ? '' : ('_L' + currentLevel);
 }
 
+function getUnitKeys() {
+  return Object.keys(APP.units || {}).sort((a, b) => Number(a) - Number(b));
+}
+
+function getUnitRangeLabel() {
+  const keys = getUnitKeys();
+  if (!keys.length) return '';
+  return `${keys[0]}~${keys[keys.length - 1]}과`;
+}
+
 function loadLevelScript(lvl) {
   return new Promise((resolve, reject) => {
     if (window.STA_LEVEL_DATA && window.STA_LEVEL_DATA[lvl]) return resolve(window.STA_LEVEL_DATA[lvl]);
@@ -1751,7 +1761,7 @@ function loadLevelScript(lvl) {
   });
 }
 
-async function switchLevel(lvl) {
+async function switchLevel(lvl, silent) {
   if (!['1','2','3','4'].includes(lvl)) return;
   try {
     const rawData = await loadLevelScript(lvl);
@@ -1759,28 +1769,28 @@ async function switchLevel(lvl) {
     localStorage.setItem('sta_last_level', lvl);
     BASE_UNITS = JSON.parse(JSON.stringify(rawData.units || {}));
     APP.units = JSON.parse(JSON.stringify(rawData.units || {}));
+    APP.diffs = JSON.parse(JSON.stringify(rawData.diffs || []));
+    APP.sampleSyllabus = JSON.parse(JSON.stringify(rawData.sampleSyllabus || []));
 
-    // Apply admin overrides for this level if any
-    const adminKey = STORE_ADMIN_UNITS_KEY + getLevelStorageSuffix();
-    try {
-      const saved = JSON.parse(localStorage.getItem(adminKey) || 'null');
-      if (saved && typeof saved === 'object') {
-        Object.keys(saved).forEach(k => { APP.units[k] = saved[k]; });
-      }
-    } catch (e) {}
+    // Apply admin overrides & normalize structure for this level
+    loadAdminUnits();
 
     // Update UI badges
     document.querySelectorAll('.lvl-btn').forEach(b => b.classList.toggle('active', b.dataset.lvl === lvl));
-    const unitCount = Object.keys(APP.units).length;
+    const keys = getUnitKeys();
+    const rangeTxt = getUnitRangeLabel();
     const stEl = document.getElementById('level-status-txt');
-    if (stEl) stEl.textContent = `현재 선택: 한국어 ${lvl}급 (${unitCount}개 과 로드됨)`;
+    if (stEl) stEl.textContent = `현재 선택: 한국어 ${lvl}급 (${rangeTxt} · 총 ${keys.length}개 과 탑재)`;
     const subEl = document.getElementById('brand-sub-lvl');
-    if (subEl) subEl.textContent = `Korean Level ${lvl} · 개인 전용 PDF 세부계획표 · 정리 교안 · 칠판 판서 · 문제 은행`;
+    if (subEl) subEl.textContent = `Korean Level ${lvl} (${rangeTxt}) · 개인 전용 PDF 세부계획표 · 정리 교안 · 칠판 판서 · 문제 은행`;
 
-    // Reset current unit key to first available unit in this level
-    const keys = Object.keys(APP.units).sort((a,b) => Number(a) - Number(b));
+    // Reset active unit / poly / vault filters to fit this level
     currentUnitKey = keys[0] || '1';
     if (typeof currentProbUnit !== 'undefined') currentProbUnit = currentUnitKey;
+    if (typeof polyUnitFilter !== 'undefined') polyUnitFilter = 'ALL';
+    if (typeof polyScope !== 'undefined') polyScope = 'CORE';
+    if (typeof polyActiveUnit !== 'undefined') { polyActiveUnit = currentUnitKey; polyActiveGIdx = 0; polySenseIdx = 0; }
+    if (typeof currentVaultUnit !== 'undefined') currentVaultUnit = 'ALL';
 
     // Reload user private data for this level if logged in
     if (currentSession) {
@@ -1790,15 +1800,16 @@ async function switchLevel(lvl) {
       customProblems = decodePrivateData(localStorage.getItem('sta_priv_probs_' + currentSession.userHash + sfx), currentSession.userHash) || {};
       selectedWeek = 'ALL';
       selectedDayId = userSyllabus[0]?.id || null;
-      if (typeof renderScheduleTab === 'function') renderScheduleTab();
       if (typeof initUnitUI === 'function') initUnitUI();
+      if (typeof renderScheduleTab === 'function') renderScheduleTab();
       if (typeof renderUnitContent === 'function') renderUnitContent();
-      if (typeof renderProblemsTab === 'function') renderProblemsTab();
-      if (typeof renderPolyPicker === 'function') renderPolyPicker();
+      if (typeof renderProblems === 'function') renderProblems();
+      if (typeof renderPolyTab === 'function') renderPolyTab();
+      if (typeof renderQuizVault === 'function' && currentProbSub === 'vault') renderQuizVault();
     }
-    if (typeof showToast === 'function') showToast(`📚 한국어 ${lvl}급으로 전환되었습니다.`);
+    if (!silent && typeof toast === 'function') toast(`📚 한국어 ${lvl}급 (${rangeTxt})으로 전환되었습니다.`);
   } catch (err) {
-    if (typeof showToast === 'function') showToast('⚠️ ' + err.message);
+    if (typeof toast === 'function') toast('⚠️ ' + err.message);
   }
 }
 
@@ -1910,15 +1921,18 @@ function escapeHtml(str) {
 }
 
 /* ==================== ADMIN LESSON STORAGE ==================== */
+function getAdminUnitsKey() {
+  return STORE_ADMIN_UNITS_KEY + getLevelStorageSuffix();
+}
 function loadAdminUnits() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORE_ADMIN_UNITS_KEY));
+    const saved = JSON.parse(localStorage.getItem(getAdminUnitsKey()));
     if (saved && typeof saved === 'object') {
       for (const k of Object.keys(saved)) {
         if (APP.units[k]) {
           const prev = saved[k];
           APP.units[k] = prev;
-          if (prev._vocabVer !== 4) {
+          if (prev._vocabVer !== 4 && BASE_UNITS[k]) {
             APP.units[k].vocab1 = JSON.parse(JSON.stringify(BASE_UNITS[k].vocab1));
             APP.units[k].vocab2 = JSON.parse(JSON.stringify(BASE_UNITS[k].vocab2));
             APP.units[k]._vocabVer = 4;
@@ -1927,8 +1941,7 @@ function loadAdminUnits() {
       }
     }
   } catch (e) {}
-  for (let i = 1; i <= 16; i++) {
-    const k = String(i);
+  for (const k of getUnitKeys()) {
     const u = APP.units[k];
     if (!u) continue;
     if (!Array.isArray(u.customNotes)) u.customNotes = [];
@@ -1952,7 +1965,7 @@ function loadAdminUnits() {
   }
 }
 function saveAdminUnits() {
-  localStorage.setItem(STORE_ADMIN_UNITS_KEY, JSON.stringify(APP.units));
+  localStorage.setItem(getAdminUnitsKey(), JSON.stringify(APP.units));
   initUnitUI();
   renderUnitContent();
   if (userSyllabus.length) renderScheduleTab();
@@ -2112,8 +2125,8 @@ function openAdminOrSettings() {
   const db = getUsersDB();
   const cfg = getSecConfig();
   const userIds = Object.keys(db);
-  const unitOptions = Array.from({ length: 16 }, (_, i) => {
-    const k = String(i + 1);
+  const unitKeys = getUnitKeys();
+  const unitOptions = unitKeys.map(k => {
     return `<option value="${k}" ${k === currentUnitKey ? 'selected' : ''}>${escapeHtml(APP.units[k].title)}</option>`;
   }).join('');
 
@@ -2141,7 +2154,7 @@ function openAdminOrSettings() {
         <button class="btn btn-primary" onclick="exportUnitPDF(document.getElementById('admin-pdf-unit-sel').value)">📄 선택한 과 PDF 받기</button>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="btn btn-rose" onclick="exportAllUnitsPDF()">📚 1~16과 전체 교안 합본 PDF</button>
+        <button class="btn btn-rose" onclick="exportAllUnitsPDF()">📚 ${currentLevel}급 ${getUnitRangeLabel()} 전체 교안 합본 PDF</button>
         <button class="btn btn-outline" onclick="exportDiffBookPDF()">⚡ 문법 비교 도감 PDF</button>
       </div>
     </div>
@@ -2248,17 +2261,16 @@ function resetUnitToDefault(uk) {
 
 function resetAllUnitsToDefault() {
   if (!isAdmin()) return;
-  if (!confirm('1~16과 전체 교안을 모두 처음 기본 상태로 초기화할까요?')) return;
-  for (let i = 1; i <= 16; i++) {
-    const k = String(i);
+  if (!confirm(`${currentLevel}급 ${getUnitRangeLabel()} 전체 교안을 모두 처음 기본 상태로 초기화할까요?`)) return;
+  for (const k of getUnitKeys()) {
     APP.units[k] = JSON.parse(JSON.stringify(BASE_UNITS[k]));
     APP.units[k].customNotes = [];
   }
-  localStorage.removeItem(STORE_ADMIN_UNITS_KEY);
+  localStorage.removeItem(getAdminUnitsKey());
   initUnitUI();
   renderUnitContent();
   closePopup();
-  toast('🔄 전체 교안이 기본값으로 초기화되었습니다.');
+  toast(`🔄 ${currentLevel}급 전체 교안이 기본값으로 초기화되었습니다.`);
 }
 
 /* ==================== ADMIN PDF BUILDER & PRINT ENGINE ==================== */
@@ -2330,7 +2342,9 @@ function buildPrintableUnitHtml(uk) {
   const renderReadingPrint = (r) => `
     <div style="margin-bottom:10px; break-inside:avoid;">
       <div style="font-weight:800; color:#4A3358; font-size:10pt; margin-bottom:4px;">${escapeHtml(r.title)}</div>
-      ${r.method ? `<div class="p-board" style="background:#FDF6EC;"><strong>📖 ${escapeHtml(r.method.strategy)}</strong><br/>① 읽기 전: ${escapeHtml(r.method.pre)}<br/>② 읽기 중: ${escapeHtml(r.method.during)}<br/>③ 읽기 후: ${escapeHtml(r.method.post)}</div>` : ''}
+      ${r.method ? (typeof r.method === 'string'
+        ? `<div class="p-board" style="background:#FDF6EC;"><strong>📖 읽기 지도 팁:</strong> ${escapeHtml(r.method)}</div>`
+        : `<div class="p-board" style="background:#FDF6EC;"><strong>📖 ${escapeHtml(r.method.strategy)}</strong><br/>① 읽기 전: ${escapeHtml(r.method.pre)}<br/>② 읽기 중: ${escapeHtml(r.method.during)}<br/>③ 읽기 후: ${escapeHtml(r.method.post)}</div>`) : ''}
       <table class="p-table">
         <thead><tr><th style="width:20%;">어휘</th><th style="width:42%;">쉬운 설명</th><th style="width:38%;">지문 연계 예문</th></tr></thead>
         <tbody>${r.vocab.map(v => `<tr><td><strong>${escapeHtml(v.w)}</strong></td><td>${escapeHtml(v.e)}</td><td>${escapeHtml(v.ex)}</td></tr>`).join('')}</tbody>
@@ -2407,21 +2421,23 @@ function exportUnitPDF(uk) {
 }
 
 function exportAllUnitsPDF() {
-  const allHtml = Array.from({ length: 16 }, (_, i) => buildPrintableUnitHtml(String(i + 1))).join('');
-  triggerPrintPDF(allHtml, 'SmartTeachingAssistant_3급_전체교안_1-16과');
+  const keys = getUnitKeys();
+  const allHtml = keys.map(k => buildPrintableUnitHtml(k)).join('');
+  triggerPrintPDF(allHtml, `SmartTeachingAssistant_${currentLevel}급_전체교안_${keys[0]}-${keys[keys.length - 1]}과`);
 }
 
 function exportDiffBookPDF() {
+  const diffs = APP.diffs || [];
   const body = `
     <div class="p-unit-wrap">
       <div class="p-header">
         <div>
           <div style="font-size:8.5pt; font-weight:700; color:#C2737F;">Smart Teaching Assistant</div>
-          <div class="p-h1">한국어 3급 핵심 문법 비교 도감 (12선)</div>
+          <div class="p-h1">한국어 ${currentLevel}급 핵심 문법 비교 도감 (${diffs.length}선)</div>
         </div>
         <div class="p-meta">출력일: ${new Date().toLocaleDateString('ko-KR')}<br/>Developed by 최지현</div>
       </div>
-      ${APP.diffs.map((d, i) => `
+      ${diffs.map((d, i) => `
         <div class="p-gbox">
           <div class="p-gtitle">${i + 1}. ${escapeHtml(d.title)} <span style="font-size:8.5pt; color:#845B2A;">(${escapeHtml(d.tag)})</span></div>
           <div class="p-gmean">👉 ${escapeHtml(d.summary)}</div>
@@ -2431,10 +2447,10 @@ function exportDiffBookPDF() {
           </table>
         </div>
       `).join('')}
-      <div class="p-foot">Smart Teaching Assistant · 문법 비교 도감 · Developed by 최지현</div>
+      <div class="p-foot">Smart Teaching Assistant · ${currentLevel}급 문법 비교 도감 · Developed by 최지현</div>
     </div>
   `;
-  triggerPrintPDF(body, 'SmartTeachingAssistant_3급_문법비교도감');
+  triggerPrintPDF(body, `SmartTeachingAssistant_${currentLevel}급_문법비교도감`);
 }
 
 /* ==================== ADMIN INLINE LESSON EDITORS (ADD / EDIT / DELETE) ==================== */
@@ -2870,7 +2886,7 @@ function enterApp(session) {
     initUnitUI();
     uiInitialized = true;
   }
-  switchLevel(currentLevel);
+  switchLevel(currentLevel, true);
   switchTab('schedule');
   resetIdleTimeout();
 }
@@ -3120,23 +3136,37 @@ function analyzeDayContent(dayObj) {
   const todos = [];
   const tags = [];
 
-  const addUnit = (n) => { if (n >= 1 && n <= 16) unitsSet.add(String(n)); };
-  const addVocab = (u, part) => { if (!matchedVocabs.some(x => x.unit === u && x.part === part)) matchedVocabs.push({ unit: u, part }); };
-  const addGrammar = (u, idx) => { if (APP.units[u]?.grammar[idx] && !matchedGrammars.some(x => x.unit === u && x.idx === idx)) matchedGrammars.push({ unit: u, idx }); };
-  const addReading = (u, rKey) => { if (!matchedReadings.some(x => x.unit === u && x.rKey === rKey)) matchedReadings.push({ unit: u, rKey }); };
+  const addUnit = (n) => { const k = String(n); if (APP.units[k]) unitsSet.add(k); };
+  const addVocab = (u, part) => { if (APP.units[u]?.[part] && !matchedVocabs.some(x => x.unit === u && x.part === part)) matchedVocabs.push({ unit: u, part }); };
+  const addGrammar = (u, idx) => { if (APP.units[u]?.grammar?.[idx] && !matchedGrammars.some(x => x.unit === u && x.idx === idx)) matchedGrammars.push({ unit: u, idx }); };
+  const addReading = (u, rKey) => { if (APP.units[u]?.reading?.[rKey] && !matchedReadings.some(x => x.unit === u && x.rKey === rKey)) matchedReadings.push({ unit: u, rKey }); };
 
   let lastUnit = null;
   for (const p of dayObj.periods) {
     const t = p.text;
+    if ((t.includes('자모학습') || t.includes('준비학습') || t.includes('0과')) && APP.units['0']) {
+      lastUnit = '0'; addUnit(0);
+      if (t.includes('준비학습')) addVocab('0', 'vocab2');
+      else addVocab('0', 'vocab1');
+    }
     const um = t.match(/(\d{1,2})\s*과/);
     if (um) {
       const n = parseInt(um[1], 10);
-      if (n >= 1 && n <= 16) { lastUnit = String(n); addUnit(n); }
+      if (APP.units[String(n)]) { lastUnit = String(n); addUnit(n); }
+    }
+    const fnSecMatches = [...t.matchAll(/\[기능\]\s*(\d{1,2})-([12])/g)];
+    for (const fm of fnSecMatches) {
+      const uk = String(parseInt(fm[1], 10)), sub = fm[2];
+      if (APP.units[uk]) {
+        lastUnit = uk; addUnit(uk);
+        if (t.includes('어휘')) addVocab(uk, 'vocab2');
+        if (t.includes('읽기')) addReading(uk, sub === '1' ? 'r1' : 'r2');
+      }
     }
     const secMatches = [...t.matchAll(/(\d{1,2})-([12])\s*(어휘|읽기|말하기|듣기)/g)];
     for (const sm of secMatches) {
       const n = parseInt(sm[1], 10), sub = sm[2], kind = sm[3];
-      if (n >= 1 && n <= 16) {
+      if (APP.units[String(n)]) {
         const uk = String(n);
         lastUnit = uk; addUnit(n);
         if (kind === '어휘') addVocab(uk, sub === '1' ? 'vocab1' : 'vocab2');
@@ -3144,19 +3174,29 @@ function analyzeDayContent(dayObj) {
       }
     }
     if (lastUnit) {
-      if (t.includes('주제 도입') || (t.includes('어휘') && !t.includes('-2 어휘') && !t.includes('어휘2'))) addVocab(lastUnit, 'vocab1');
-      if (t.includes('어휘2') || t.includes('어휘 2')) addVocab(lastUnit, 'vocab2');
-      for (const gm of t.matchAll(/문법\s*([1-4])/g)) addGrammar(lastUnit, parseInt(gm[1], 10) - 1);
-      if (t.includes('읽기') && !secMatches.some(s => s[3] === '읽기')) addReading(lastUnit, 'r1');
+      if (t.includes('주제 도입') || (t.includes('어휘') && !t.includes('-2 어휘') && !t.includes('어휘2') && !t.includes('[기능]'))) addVocab(lastUnit, 'vocab1');
+      if (t.includes('어휘2') || t.includes('어휘 2') || (t.includes('[기능]') && t.includes('어휘'))) addVocab(lastUnit, 'vocab2');
+      for (const gm of t.matchAll(/문법\s*([1-5])/g)) addGrammar(lastUnit, parseInt(gm[1], 10) - 1);
+      if (t.includes('[문법]')) {
+        for (const nm of t.matchAll(/(?:^|\n)([1-5])\.\s*[^\n]+/g)) {
+          const gi = parseInt(nm[1], 10) - 1;
+          if (APP.units[lastUnit]?.grammar?.[gi]) addGrammar(lastUnit, gi);
+        }
+      }
+      if (t.includes('읽기') && !secMatches.some(s => s[3] === '읽기') && !fnSecMatches.length) addReading(lastUnit, 'r1');
     }
 
     if (t.includes('오리엔테이션') || t.includes('O.T')) { todos.push(`${p.period}: 반별 오리엔테이션 진행`); if (!tags.includes('OT')) tags.push('OT'); }
-    if (t.includes('[배부]')) {
-      (t.match(/\[배부\][^\n·]+/g) || []).forEach(d => todos.push(`${p.period}: 📎 유인물 배부 → ${d.replace('[배부]', '').trim()}`));
+    if (t.includes('[배부')) {
+      (t.match(/\[배부[^\]]*\][^\n·]*/g) || []).forEach(d => todos.push(`${p.period}: 📎 유인물 배부 → ${d.replace(/\[배부[^\]]*\]/, '').trim() || d}`));
       if (!tags.includes('배부자료')) tags.push('배부자료');
     }
-    if (t.includes('쓰기과제') || t.includes('쓰기 과제')) { todos.push(`${p.period}: ✍️ 쓰기 과제 진행 (400~600자 문어체)`); if (!tags.includes('쓰기과제')) tags.push('쓰기과제'); }
-    if (t.includes('기능과제') || t.includes('발표')) { todos.push(`${p.period}: 🎤 기능 과제(발표) 안내/진행`); if (!tags.includes('발표')) tags.push('발표'); }
+    if (t.includes('[퀴즈]')) {
+      (t.match(/\[퀴즈\][^\n]+/g) || []).forEach(d => todos.push(`${p.period}: 📝 퀴즈 실시 → ${d.replace('[퀴즈]', '').trim()}`));
+      if (!tags.includes('퀴즈')) tags.push('퀴즈');
+    }
+    if (t.includes('쓰기과제') || t.includes('쓰기 과제')) { todos.push(`${p.period}: ✍️ 쓰기 과제 진행${currentLevel === '1' ? ' (5점 · 교사 피드백)' : ' (400~600자 문어체)'}`); if (!tags.includes('쓰기과제')) tags.push('쓰기과제'); }
+    if (t.includes('기능과제') || t.includes('말하기 과제') || t.includes('발표')) { todos.push(`${p.period}: 🎤 말하기/기능 과제(발표) 안내·진행`); if (!tags.includes('발표')) tags.push('발표'); }
     if (t.includes('중간시험') || t.includes('기말시험') || t.includes('재시험') || t.includes('수료식') || t.includes('현장학습')) {
       const evLabel = t.includes('중간시험') ? '중간시험' : t.includes('기말시험') ? '기말시험' : t.includes('수료식') ? '수료식' : t.includes('재시험') ? '재시험' : '현장학습';
       todos.push(`${p.period}: 🎯 학사 일정 → ${evLabel}`);
@@ -3173,9 +3213,12 @@ function analyzeDayContent(dayObj) {
 }
 
 function loadSampleIntoMyAccount() {
+  if (!APP.sampleSyllabus || !APP.sampleSyllabus.length) {
+    return toast(`⚠️ 현재 ${currentLevel}급 예시 세부계획표가 아직 등록되지 않았습니다. PDF를 직접 업로드해 주세요.`);
+  }
   userSyllabus = JSON.parse(JSON.stringify(APP.sampleSyllabus));
   userSyllabusMeta = {
-    fileName: '[26-4, 3급]세부계획서+일지_예시.pdf',
+    fileName: `[26-4, ${currentLevel}급] 세부계획표+일지_예시`,
     uploadedAt: new Date().toLocaleString('ko-KR'),
     dayCount: userSyllabus.length,
     weekCount: new Set(userSyllabus.map(d => d.week)).size
@@ -3184,7 +3227,7 @@ function loadSampleIntoMyAccount() {
   selectedWeek = 'ALL';
   selectedDayId = userSyllabus[0].id;
   renderScheduleTab();
-  toast('✅ 26-4 예시 세부계획표가 내 비공개 계정에 저장되었습니다.');
+  toast(`✅ ${currentLevel}급 26-4 예시 세부계획표(${userSyllabus.length}일)가 내 비공개 계정에 저장되었습니다.`);
 }
 
 function clearMySyllabus() {
@@ -3394,6 +3437,7 @@ function exportMyScheduleCSV() {
 }
 
 /* ==================== SHARED UI, POPUPS, CHALKBOARD ==================== */
+function showToast(msg) { toast(msg); }
 function toast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg;
@@ -3420,12 +3464,12 @@ function initUnitUI() {
   dictPills.innerHTML = '';
   probPills.innerHTML = '';
 
-  for (let i = 1; i <= 16; i++) {
-    const k = String(i);
+  for (const k of getUnitKeys()) {
     const title = APP.units[k].title;
 
     const b1 = document.createElement('button');
     b1.className = 'unit-pill' + (k === currentUnitKey ? ' active' : '');
+    b1.dataset.uk = k;
     b1.textContent = title;
     b1.onclick = () => {
       currentUnitKey = k;
@@ -3437,6 +3481,7 @@ function initUnitUI() {
 
     const b2 = document.createElement('button');
     b2.className = 'unit-pill' + (k === currentProbUnit ? ' active' : '');
+    b2.dataset.uk = k;
     b2.textContent = title;
     b2.onclick = () => {
       currentProbUnit = k;
@@ -3754,13 +3799,14 @@ function openActivityPopup(unitKey, aIdx) {
 }
 
 function openDiffBook() {
+  const diffs = APP.diffs || [];
   const html = `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
-      <div style="font-size:0.86rem; color:var(--text-sub);">수업 중 학생이 헷갈리는 문법 차이를 질문할 때 바로 띄워 보여 주세요.</div>
-      ${isAdmin() ? `<button class="btn btn-primary btn-xs" onclick="exportDiffBookPDF()">🖨️ 비교 도감 PDF</button>` : ''}
+      <div style="font-size:0.86rem; color:var(--text-sub);">수업 중 학생이 헷갈리는 ${currentLevel}급 문법 차이를 질문할 때 바로 띄워 보여 주세요.</div>
+      ${isAdmin() && diffs.length ? `<button class="btn btn-primary btn-xs" onclick="exportDiffBookPDF()">🖨️ 비교 도감 PDF</button>` : ''}
     </div>
     <div style="display:flex; flex-direction:column; gap:12px;">
-      ${APP.diffs.map(d => `
+      ${diffs.length ? diffs.map(d => `
         <div style="border:1px solid var(--border-champagne); border-radius:13px; padding:14px; background:#FFF;">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
             <strong style="color:var(--plum-deep); font-size:0.96rem;">⚡ ${escapeHtml(d.title)}</strong>
@@ -3774,10 +3820,10 @@ function openDiffBook() {
             </table>
           </div>
         </div>
-      `).join('')}
+      `).join('') : `<div style="text-align:center; padding:24px; color:var(--text-sub);">현재 ${currentLevel}급 문법 비교 도감이 준비 중입니다.</div>`}
     </div>
   `;
-  openPopup('⚡ 3급 핵심 문법 비교 도감', html);
+  openPopup(`⚡ ${currentLevel}급 핵심 문법 비교 도감 (${diffs.length}선)`, html);
 }
 
 /* ==================== ORGANIZED LESSON PLAN SHEET RENDERER ==================== */
@@ -3996,6 +4042,14 @@ function buildVocabTeachingGuideHtml(vObj) {
 function buildReadingTeachingGuideHtml(rObj) {
   if (!rObj || !rObj.method) return '';
   const m = rObj.method;
+  if (typeof m === 'string') {
+    return `
+      <div style="background:#FDF6EC; border:1px solid #E8D2B5; border-left:4px solid #C99A63; border-radius:0 10px 10px 0; padding:10px 13px; margin:6px 0 10px; font-size:0.84rem; line-height:1.62; color:#4A3519;">
+        <div style="font-weight:800; color:#8C5618; margin-bottom:3px;">📖 맞춤 읽기 지도 팁</div>
+        <div>${escapeHtml(m)}</div>
+      </div>
+    `;
+  }
   return `
     <div style="background:#FDF6EC; border:1px solid #E8D2B5; border-left:4px solid #C99A63; border-radius:0 10px 10px 0; padding:10px 13px; margin:6px 0 10px; font-size:0.84rem; line-height:1.62; color:#4A3519;">
       <div style="font-weight:800; color:#8C5618; margin-bottom:4px;">📖 맞춤 읽기 교수법 — ${escapeHtml(m.strategy)}</div>
@@ -4138,13 +4192,13 @@ function renderOptionalActivitiesSection(unitKey) {
 }
 
 function jumpUnit(uKey) {
-  currentUnitKey = uKey;
-  document.querySelectorAll('#unit-pills-dict .unit-pill').forEach((el, i) => el.classList.toggle('active', String(i + 1) === uKey));
+  currentUnitKey = String(uKey);
+  document.querySelectorAll('#unit-pills-dict .unit-pill').forEach(el => el.classList.toggle('active', el.dataset.uk === currentUnitKey));
   switchTab('units');
 }
 function jumpProb(uKey) {
-  currentProbUnit = uKey;
-  document.querySelectorAll('#unit-pills-prob .unit-pill').forEach((el, i) => el.classList.toggle('active', String(i + 1) === uKey));
+  currentProbUnit = String(uKey);
+  document.querySelectorAll('#unit-pills-prob .unit-pill').forEach(el => el.classList.toggle('active', el.dataset.uk === currentProbUnit));
   switchTab('problems');
 }
 
@@ -4345,8 +4399,8 @@ function saveNewProb() {
 
 /* ==================== TAB 4: POLYSEMOUS GRAMMAR (3급 64개 의미 분리) ==================== */
 let polyScope = 'CORE';      // 'CORE' | 'MULTI' | 'ALL'
-let polyUnitFilter = 0;      // 0 = all, 1..16
-let polyActiveUnit = '5';    // default to 5과 문법 1 (-더니)
+let polyUnitFilter = 'ALL';  // 'ALL' or unit key ('0', '1', ...)
+let polyActiveUnit = '5';
 let polyActiveGIdx = 0;
 let polySenseIdx = 0;
 let polyMode = 'step';       // 'step' | 'compare' | 'quiz'
@@ -4357,12 +4411,11 @@ function polyCircle(i) { return ['①','②','③','④','⑤','⑥'][i] || Stri
 
 function getAllPolyEntries() {
   const arr = [];
-  for (let u = 1; u <= 16; u++) {
-    const uk = String(u);
+  for (const uk of getUnitKeys()) {
     const unitObj = APP.units[uk];
     if (!unitObj) continue;
     (unitObj.grammar || []).forEach((g, gi) => {
-      arr.push({ uk, uNum: u, gi, title: unitObj.title, g });
+      arr.push({ uk, uNum: Number(uk), gi, title: unitObj.title, g });
     });
   }
   return arr;
@@ -4375,19 +4428,19 @@ function jumpToPoly(uk, gIdx, ev) {
   polySenseIdx = 0;
   polyMode = 'step';
   polyScope = 'ALL';
-  polyUnitFilter = Number(uk);
+  polyUnitFilter = String(uk);
   switchTab('poly');
 }
 
 function setPolyScope(sc) {
   polyScope = sc;
-  if (sc === 'CORE') polyUnitFilter = 0;
+  if (sc === 'CORE') polyUnitFilter = 'ALL';
   renderPolyTab();
 }
 
-function setPolyUnitFilter(uNum) {
-  polyUnitFilter = uNum;
-  if (uNum > 0 && polyScope === 'CORE') polyScope = 'ALL';
+function setPolyUnitFilter(uk) {
+  polyUnitFilter = String(uk);
+  if (polyUnitFilter !== 'ALL' && polyScope === 'CORE') polyScope = 'ALL';
   renderPolyTab();
 }
 
@@ -4430,11 +4483,11 @@ function renderPolyTab() {
   const scopeBtns = document.querySelectorAll('#poly-scope-filters .poly-scope-btn');
   if (scopeBtns[0]) { scopeBtns[0].textContent = `⭐ 핵심 다의 (${coreCnt})`; scopeBtns[0].classList.toggle('active', polyScope === 'CORE'); }
   if (scopeBtns[1]) { scopeBtns[1].textContent = `🔀 2개 이상 의미·용법 (${multiCnt})`; scopeBtns[1].classList.toggle('active', polyScope === 'MULTI'); }
-  if (scopeBtns[2]) { scopeBtns[2].textContent = `📚 3급 전체 (${all.length}개)`; scopeBtns[2].classList.toggle('active', polyScope === 'ALL'); }
+  if (scopeBtns[2]) { scopeBtns[2].textContent = `📚 ${currentLevel}급 전체 (${all.length}개)`; scopeBtns[2].classList.toggle('active', polyScope === 'ALL'); }
 
-  let uHtml = `<button class="poly-u-btn ${polyUnitFilter === 0 ? 'active' : ''}" onclick="setPolyUnitFilter(0)">전체 과</button>`;
-  for (let u = 1; u <= 16; u++) {
-    uHtml += `<button class="poly-u-btn ${polyUnitFilter === u ? 'active' : ''}" onclick="setPolyUnitFilter(${u})">${u}과</button>`;
+  let uHtml = `<button class="poly-u-btn ${polyUnitFilter === 'ALL' ? 'active' : ''}" onclick="setPolyUnitFilter('ALL')">전체 과</button>`;
+  for (const uk of getUnitKeys()) {
+    uHtml += `<button class="poly-u-btn ${polyUnitFilter === uk ? 'active' : ''}" onclick="setPolyUnitFilter('${uk}')">${uk}과</button>`;
   }
   document.getElementById('poly-unit-strip').innerHTML = uHtml;
   renderPolyPicker();
@@ -4445,12 +4498,12 @@ function renderPolyPicker() {
   const q = (document.getElementById('poly-search-box')?.value || '').trim().toLowerCase();
   const all = getAllPolyEntries();
   const filtered = all.filter(e => {
-    if (polyUnitFilter > 0 && e.uNum !== polyUnitFilter) return false;
+    if (polyUnitFilter !== 'ALL' && e.uk !== polyUnitFilter) return false;
     if (polyScope === 'CORE' && !e.g.isCorePoly) return false;
     if (polyScope === 'MULTI' && (e.g.senses || []).length < 2) return false;
     if (!q) return true;
     const hay = [
-      e.uNum + '과', e.title, e.g.name, e.g.meaning, e.g.senseSummary || '',
+      e.uk + '과', e.title, e.g.name, e.g.meaning, e.g.senseSummary || '',
       ...(e.g.senses || []).map(s => s.label + ' ' + s.badge + ' ' + s.explain + ' ' + (s.examples || []).join(' '))
     ].join(' ').toLowerCase();
     return hay.includes(q);
@@ -4458,7 +4511,7 @@ function renderPolyPicker() {
 
   const wrap = document.getElementById('poly-grammar-list');
   if (!filtered.length) {
-    wrap.innerHTML = `<div style="font-size:0.84rem; color:var(--text-sub); padding:6px;">조건에 맞는 문법이 없습니다. 상단에서 '3급 전체'를 선택해 보세요.</div>`;
+    wrap.innerHTML = `<div style="font-size:0.84rem; color:var(--text-sub); padding:6px;">조건에 맞는 문법이 없습니다. 상단에서 '${currentLevel}급 전체'를 선택해 보세요.</div>`;
     return;
   }
   if (!filtered.some(e => e.uk === polyActiveUnit && e.gi === polyActiveGIdx)) {
@@ -4702,7 +4755,7 @@ function openPolyRandomQuiz() {
 }
 function renderPolyRndStep() {
   if (polyRndIdx >= polyRndPool.length) {
-    openPopup('🏆 3급 다의 문법 랜덤 퀴즈 결과', `
+    openPopup(`🏆 ${currentLevel}급 다의 문법 랜덤 퀴즈 결과`, `
       <div style="text-align:center; padding:22px 10px;">
         <div style="font-size:2.4rem; margin-bottom:8px;">🎉</div>
         <div style="font-size:1.25rem; font-weight:800; color:var(--plum-deep);">총 ${polyRndPool.length}문제 중 ${polyRndScore}개 정답!</div>
@@ -4716,7 +4769,7 @@ function renderPolyRndStep() {
   }
   const cur = polyRndPool[polyRndIdx];
   const cleanName = cur.entry.g.name.replace(/^\d+\.\s*/, '');
-  openPopup(`🎲 3급 다의 문법 랜덤 퀴즈 (${polyRndIdx + 1} / ${polyRndPool.length})`, `
+  openPopup(`🎲 ${currentLevel}급 다의 문법 랜덤 퀴즈 (${polyRndIdx + 1} / ${polyRndPool.length})`, `
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
       <span class="badge-date">${cur.entry.uNum}과 · ${escapeHtml(cleanName)}</span>
       <span style="font-size:0.84rem; font-weight:800; color:var(--plum-deep);">현재 점수: ${polyRndScore}점</span>
@@ -4804,8 +4857,71 @@ let currentProbSub = 'bank';
 let currentVaultUnit = 'ALL';
 let showVaultAnswers = false;
 
+const BUILTIN_QUIZ_VAULT_L1 = [
+  {
+    id: "vault_l1_u4_an_mot",
+    unit: "4",
+    title: "1급 4과 문법 복습 퀴즈 | 안 V/A vs 못 V",
+    tip: "💡 핵심 정리: ① 안 V/A = 단순 부정·내 선택 (N하다 → N 안 하다)     ② 못 V = 능력·이유 때문에 불가능 (형용사 불가!)",
+    body: "1. 알맞은 것을 고르세요.
+1) 저는 매운 음식을 너무 매워서 ( 안 먹어요 / 못 먹어요 ).
+2) 다리가 아파서 오늘은 축구를 ( 안 해요 / 못 해요 ).
+3) 저는 원래 커피를 안 좋아해서 ( 안 마셔요 / 못 마셔요 ).
+4) 이 떡볶이는 ( 안 매워요 / 못 매워요 ). 정말 맛있어요.
+5) 오늘 오후에 약속이 있어서 파티에 ( 안 가요 / 못 가요 ).
+
+2. '안'이나 '못'을 넣어서 문장을 바르게 바꾸세요.
+1) 주말에 집에서 숙제해요. (안) → ______________________________________
+2) 저는 아직 수영해요. (못) → ______________________________________
+3) 불고기가 매워요. (-지 않다) → ______________________________________",
+    answer: "[1. 알맞은 것 고르기]
+1) 못 먹어요 (너무 매워서 불가)
+2) 못 해요 (다리가 아파서 불가)
+3) 안 마셔요 (원래 싫어해서 선택 부정)
+4) 안 매워요 (형용사 앞에는 '못' 불가!)
+5) 못 가요 (약속이라는 이유 때문에 불가)
+
+[2. 문장 바꾸기]
+1) 주말에 집에서 숙제 안 해요. (숙제를 안 해요.)
+2) 저는 아직 수영 못 해요. (수영을 못 해요.)
+3) 불고기가 맵지 않아요.",
+    fileName: "",
+    fileData: "",
+    createdAt: "2026-12-29",
+    builtin: true
+  },
+  {
+    id: "vault_l1_u9_12_13_irreg",
+    unit: "13",
+    title: "1급 기말 핵심 복습 퀴즈 | 불규칙·탈락 3대장 (ㅂ · ㄷ · ㅡ)",
+    tip: "💡 핵심 정리: 자음 앞(-고/-지만)은 그대로! 모음 앞(-아요/어요, -(으)면)에서만 변신! (규칙 예외: 입다·좁다·닫다·받다)",
+    body: "1. 해요체(-아요/어요)로 바르게 바꾸세요.
+1) 덥다 → (            )     2) 돕다 → (            )     3) 입다 → (            )
+4) 듣다 → (            )     5) 걷다 → (            )     6) 닫다 → (            )
+7) 아프다 → (          )     8) 바쁘다 → (          )     9) 예쁘다 → (          )
+
+2. 괄호 안의 단어를 알맞게 바꿔 대화를 완성하세요.
+1) 가: 어제 왜 병원에 갔어요?
+   나: 배가 너무 (             ) 병원에 갔어요. (아프다 + 아서)
+2) 가: 주말에 보통 뭐 해요?
+   나: 음악을 (             ) 공원을 걸어요. (듣다 + 면서)
+3) 가: 겨울에 한국 날씨가 어때요?
+   나: 많이 (             ) 따뜻한 코트를 입어야 돼요. (춥다 + 어서)",
+    answer: "[1. 해요체 변환]
+1) 더워요  2) 도와요  3) 입어요(규칙!)  4) 들어요  5) 걸어요  6) 닫아요(규칙!)  7) 아파요  8) 바빠요  9) 예뻐요
+
+[2. 대화 완성]
+1) 아파서  2) 들으면서  3) 추워서",
+    fileName: "",
+    fileData: "",
+    createdAt: "2026-12-29",
+    builtin: true
+  }
+];
+
 function getVaultStoreKey() {
-  return 'sta_quiz_vault_v1_' + (currentUser ? currentUser.id : 'guest');
+  const uid = currentSession ? currentSession.userId : 'guest';
+  return 'sta_quiz_vault_v1_' + uid + getLevelStorageSuffix();
 }
 
 function loadQuizVault() {
@@ -4816,7 +4932,9 @@ function loadQuizVault() {
       if (Array.isArray(arr) && arr.length) return arr;
     }
   } catch (e) {}
-  return JSON.parse(JSON.stringify(BUILTIN_QUIZ_VAULT));
+  if (currentLevel === '1') return JSON.parse(JSON.stringify(BUILTIN_QUIZ_VAULT_L1));
+  if (currentLevel === '3') return JSON.parse(JSON.stringify(BUILTIN_QUIZ_VAULT));
+  return [];
 }
 
 function saveQuizVault(arr) {
@@ -4852,11 +4970,10 @@ function renderQuizVault() {
   const list = loadQuizVault();
   const pillsEl = document.getElementById('vault-unit-pills');
   let pHtml = `<button class="unit-pill ${currentVaultUnit === 'ALL' ? 'active' : ''}" onclick="setVaultUnit('ALL')">전체 (${list.length})</button>`;
-  for (let u = 1; u <= 16; u++) {
-    const uk = String(u);
+  for (const uk of getUnitKeys()) {
     const cnt = list.filter(x => String(x.unit) === uk).length;
     if (cnt > 0) {
-      pHtml += `<button class="unit-pill ${currentVaultUnit === uk ? 'active' : ''}" onclick="setVaultUnit('${uk}')">${u}과 (${cnt})</button>`;
+      pHtml += `<button class="unit-pill ${currentVaultUnit === uk ? 'active' : ''}" onclick="setVaultUnit('${uk}')">${uk}과 (${cnt})</button>`;
     }
   }
   pillsEl.innerHTML = pHtml;
@@ -4918,8 +5035,8 @@ function openVaultEditor(idx) {
   pendingVaultFile = { name: it.fileName || '', data: it.fileData || '' };
 
   let unitOpts = '';
-  for (let u = 1; u <= 16; u++) {
-    unitOpts += `<option value="${u}" ${String(it.unit) === String(u) ? 'selected' : ''}>${u}과</option>`;
+  for (const uk of getUnitKeys()) {
+    unitOpts += `<option value="${uk}" ${String(it.unit) === uk ? 'selected' : ''}>${uk}과</option>`;
   }
 
   openPopup(isNew ? '➕ 새 복습 퀴즈 보관함에 저장' : '✏️ 복습 퀴즈 수정', `
