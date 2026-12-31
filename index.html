@@ -3198,7 +3198,9 @@ function analyzeDayContent(dayObj) {
           if (APP.units[lastUnit]?.grammar?.[gi]) addGrammar(lastUnit, gi);
         }
       }
-      if (t.includes('읽기') && !secMatches.some(s => s[3] === '읽기') && !fnSecMatches.length) addReading(lastUnit, 'r1');
+      if (t.includes('읽기1') || t.includes('읽기 1')) addReading(lastUnit, 'r1');
+      if (t.includes('읽기2') || t.includes('읽기 2')) addReading(lastUnit, 'r2');
+      if (t.includes('읽기') && !t.includes('읽기1') && !t.includes('읽기 1') && !t.includes('읽기2') && !t.includes('읽기 2') && !secMatches.some(s => s[3] === '읽기') && !fnSecMatches.length) addReading(lastUnit, 'r1');
     }
 
     if (t.includes('오리엔테이션') || t.includes('O.T')) { todos.push(`${p.period}: 반별 오리엔테이션 진행`); if (!tags.includes('OT')) tags.push('OT'); }
@@ -5057,6 +5059,8 @@ function getVaultStoreKey() {
   return 'sta_quiz_vault_v1_' + uid + getLevelStorageSuffix();
 }
 
+const BUILTIN_QUIZ_VAULT_L4 = [{"id": "vault_l4_u1_u2_core", "unit": "2", "title": "4급 1~2과 핵심 복습 퀴즈 | -다 보니 vs -다 보면 · N 덕분에 vs N인 덕분에", "tip": "💡 핵심 정리: ① -다 보니(이미 일어난 결과) vs -다 보면(미래 예측)   ② 주어≠N → N 덕분에 / 주어=N → N인 덕분에", "body": "1. 알맞은 것을 고르세요.\n1) 열심히 한국어를 공부하( 다 보니 / 다 보면 ) 대학교에 합격하게 됐어요.\n2) 앱 사용법도 자꾸 쓰( 다 보니 / 다 보면 ) 금방 익숙해질 거예요.\n3) 저는 ( 유학생 덕분에 / 유학생인 덕분에 ) 박물관 입장료 할인을 받았어요.\n4) 저는 ( 선생님 덕분에 / 선생님인 덕분에 ) 한국어 실력이 크게 늘었어요.\n5) 유미 씨는 ( 학생뿐만 아니라 / 학생일 뿐만 아니라 ) 카페 사장님이기도 해요.\n\n2. 밑줄 친 부분이 틀리면 바르게 고치세요.\n1) 자전거를 탄 김에 넘어져서 다리를 다쳤어요. → ___________________________\n2) 어제 늦잠을 잔 덕분에 지각을 했어요. → ___________________________", "answer": "[1. 고르기]\n1) 다 보니 (이미 합격한 과거 결과)\n2) 다 보면 (미래 예측)\n3) 유학생인 덕분에 (주어=유학생)\n4) 선생님 덕분에 (주어≠선생님)\n5) 학생일 뿐만 아니라 (주어=학생)\n\n[2. 고치기]\n1) 자전거를 타다가 넘어져서 다리를 다쳤어요. ('-는 김에'는 비의지 동사 불가)\n2) 어제 늦잠을 잔 바람에(때문에) 지각을 했어요. ('덕분에'는 긍정 결과만 가능)", "fileName": "", "fileData": "", "createdAt": "2026-12-31", "builtin": true}, {"id": "vault_l4_u10_u15_core", "unit": "15", "title": "4급 기말 핵심 복습 퀴즈 | -다기에 vs -길래 · -는 셈 치다 vs -는 셈이다", "tip": "💡 핵심 정리: ① 들은 말 이유(-다기에) vs 직접 본 이유(-길래)   ② 의도적 가정(-는 셈 치다) vs 객관적 결론(-는 셈이다)", "body": "1. 알맞은 것을 고르세요.\n1) 봉사자를 모집한( 다기에 / 길래 ) 문의하려고 전화드렸습니다.\n2) 밖에 비가 많이 오( 다기에 / 길래 ) 우산을 챙겨 나왔어요.\n3) 어려운 면접이 아니니 인사를 하는 ( 셈 치고 / 셈이고 ) 편하게 보세요.\n4) 발표 자료를 다 만들었으니 과제 준비는 거의 끝낸 ( 셈 쳐요 / 셈이에요 ).\n5) 요즘 너무 바빠서 휴가( 는커녕 / 마저 ) 주말에도 제대로 못 쉬어요.", "answer": "1) 다기에 (공고에서 보고 들은 내용)\n2) 길래 (직접 보고 안 사실)\n3) 셈 치고 (부담 덜려는 가정)\n4) 셈이에요 (사실상 끝난 결과 평가)\n5) 는커녕 (기대 완전 부정 + 열악한 현실)", "fileName": "", "fileData": "", "createdAt": "2026-12-31", "builtin": true}];
+
 function loadQuizVault() {
   try {
     const raw = localStorage.getItem(getVaultStoreKey());
@@ -5067,6 +5071,7 @@ function loadQuizVault() {
   } catch (e) {}
   if (currentLevel === '1') return JSON.parse(JSON.stringify(BUILTIN_QUIZ_VAULT_L1));
   if (currentLevel === '3') return JSON.parse(JSON.stringify(BUILTIN_QUIZ_VAULT));
+  if (currentLevel === '4') return JSON.parse(JSON.stringify(BUILTIN_QUIZ_VAULT_L4));
   return [];
 }
 
